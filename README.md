@@ -94,11 +94,45 @@ Edit [config.json](F:\Projects\opencodeAutomation\config.json):
 }
 ```
 
+Field guide:
+
+- `opencode_command`: the executable or command prefix the runner launches
+- `default_template`: the template file from `templates/` used when a task does not override it
+- `default_isolation`: the default workspace mode, usually `shared`
+- `default_cwd`: the default working directory for task runs
+- `default_retry_on_failure`: how many retry attempts to allow after a failed run
+- `tasks_dir`: where task Markdown files and sidecar JSON files live
+- `templates_dir`: where prompt templates live
+- `runs_dir`: where logs and JSON status records are written
+
 You can change `opencode_command` to match what exists on your machine, for example:
 
 - `opencode`
 - `opencode-cli`
 - `py -c "import sys; sys.stdin.read(); print('ok')"` for a local fake-command test
+
+Example local development config when `opencode` is not installed:
+
+```json
+{
+  "opencode_command": "py -c \"import sys; sys.stdin.read(); print('ok')\"",
+  "default_template": "default_prompt.txt",
+  "default_isolation": "shared",
+  "default_cwd": ".",
+  "default_retry_on_failure": 0,
+  "tasks_dir": "tasks",
+  "templates_dir": "templates",
+  "runs_dir": "runs"
+}
+```
+
+Recommended configuration rules:
+
+- keep `tasks_dir`, `templates_dir`, and `runs_dir` as relative paths unless you intentionally want outputs elsewhere
+- start with `default_isolation = "shared"` unless you are actively developing git-aware isolation behavior
+- keep `default_template = "default_prompt.txt"` unless you add more templates
+- leave `default_retry_on_failure = 0` until you explicitly want retries
+- when getting started, change only `opencode_command` first
 
 ### 2. Add a task
 
@@ -184,6 +218,85 @@ Use a different config file:
 ```bash
 py run_tasks.py --config path\\to\\config.json
 ```
+
+## Run Arguments
+
+The runner supports these command-line arguments:
+
+### `--config`
+
+Use a specific config file instead of the default `config.json`.
+
+Example:
+
+```bash
+py run_tasks.py --config .\\local-config.json
+```
+
+Use this when:
+
+- you want a different `opencode_command`
+- you want to test with a temporary local config
+- you want separate configs for different environments
+
+### `--dry-run`
+
+Show the runs that would be executed without launching the configured command.
+
+Example:
+
+```bash
+py run_tasks.py --dry-run
+```
+
+Use this when:
+
+- checking that tasks were discovered correctly
+- confirming `repeat` expansion
+- confirming task filters before a real run
+
+### `--task`
+
+Run only one task by task ID.
+
+Example:
+
+```bash
+py run_tasks.py --task fix-login
+```
+
+The task ID is the Markdown filename without the `.md` extension.
+
+### `--tag`
+
+Run only tasks whose sidecar metadata includes a given tag.
+
+Example:
+
+```bash
+py run_tasks.py --tag backend
+```
+
+Use this when:
+
+- grouping related work
+- running only a subset of tasks
+- separating backend, frontend, or refactor tasks
+
+### `--resume-failed`
+
+Run only the runs that were previously recorded as failed in `runs/`.
+
+Example:
+
+```bash
+py run_tasks.py --resume-failed
+```
+
+Use this when:
+
+- retrying failed runs without re-running successful ones
+- continuing a previous batch after fixing the environment or command
 
 ## Templates
 

@@ -124,6 +124,14 @@ Use a non-default config:
 py run_tasks.py --config path\\to\\config.json
 ```
 
+### Argument Reference
+
+- `--config`: use a specific config file instead of the default `config.json`
+- `--dry-run`: print planned runs without executing the configured command
+- `--task`: run only the task whose ID matches the Markdown filename stem
+- `--tag`: run only tasks whose sidecar metadata contains the given tag
+- `--resume-failed`: re-run only runs previously recorded as failed in `runs/`
+
 ### 4. Check outputs
 
 The runner writes outputs to `runs/`:
