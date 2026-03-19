@@ -1,0 +1,201 @@
+import json
+import shutil
+import unittest
+from pathlib import Path
+from unittest import mock
+from uuid import uuid4
+
+from opencode_runner.config import load_config
+from opencode_runner.prompt_builder import render_prompt
+from opencode_runner.session_runner import run_session, validate_opencode_command
+from opencode_runner.status_tracker import create_run_record, expand_runs, load_failed_run_ids, write_run_record
+from opencode_runner.task_loader import discover_task_files, load_enabled_tasks, load_task_spec
+from opencode_runner.workspace_manager import is_git_repo, resolve_workspace
+import run_tasks
+
+
+TEST_TMP_ROOT = Path(__file__).resolve().parents[1] / ".tmp-tests"
+TEST_TMP_ROOT.mkdir(exist_ok=True)
+
+
+class RunnerTests(unittest.TestCase):
+    def make_temp_dir(self) -> Path:
+        path = TEST_TMP_ROOT / uuid4().hex
+        path.mkdir(parents=True, exist_ok=False)
+        self.addCleanup(lambda: shutil.rmtree(path, ignore_errors=True))
+        return path
+
+    def test_discover_tasks_reads_markdown_files(self):
+        tasks_dir = self.make_temp_dir()
+        (tasks_dir / "a.md").write_text("task a", encoding="utf-8")
+        (tasks_dir / "b.txt").write_text("task b", encoding="utf-8")
+        found = discover_task_files(tasks_dir)
+        self.assertEqual([path.name for path in found], ["a.md"])
+
+    def test_task_loader_reads_sidecar_metadata(self):
+        root = self.make_temp_dir()
+        config = self._write_config(root)
+        task_path = root / "tasks" / "task.md"
+        task_path.parent.mkdir(exist_ok=True)
+        task_path.write_text("do work", encoding="utf-8")
+        task_path.with_suffix(".task.json").write_text(
+            json.dumps({"template": "raw", "repeat": 2, "tags": ["backend"]}),
+            encoding="utf-8",
+        )
+        task = load_task_spec(task_path, config)
+        self.assertEqual(task.template, "raw")
+        self.assertEqual(task.repeat, 2)
+        self.assertEqual(task.tags, ["backend"])
+
+    def test_task_loader_skips_disabled_tasks(self):
+        root = self.make_temp_dir()
+        config = self._write_config(root)
+        tasks_dir = root / "tasks"
+        tasks_dir.mkdir(exist_ok=True)
+        (tasks_dir / "keep.md").write_text("keep", encoding="utf-8")
+        (tasks_dir / "skip.md").write_text("skip", encoding="utf-8")
+        (tasks_dir / "skip.task.json").write_text(json.dumps({"enabled": False}), encoding="utf-8")
+        tasks = load_enabled_tasks(config)
+        self.assertEqual([task.task_id for task in tasks], ["keep"])
+
+    def test_render_prompt_uses_default_template(self):
+        root = self.make_temp_dir()
+        config = self._write_config(root)
+        task_path = root / "tasks" / "task.md"
+        task_path.parent.mkdir(exist_ok=True)
+        task_path.write_text("fix bug", encoding="utf-8")
+        task = load_task_spec(task_path, config)
+        prompt, template_used = render_prompt(task, config)
+        self.assertEqual(template_used, "default_prompt.txt")
+        self.assertIn("fix bug", prompt)
+
+    def test_render_prompt_can_bypass_template_with_raw_task_text(self):
+        root = self.make_temp_dir()
+        config = self._write_config(root)
+        task_path = root / "tasks" / "task.md"
+        task_path.parent.mkdir(exist_ok=True)
+        task_path.write_text("raw text", encoding="utf-8")
+        task_path.with_suffix(".task.json").write_text(json.dumps({"template": "raw"}), encoding="utf-8")
+        task = load_task_spec(task_path, config)
+        prompt, template_used = render_prompt(task, config)
+        self.assertEqual(prompt, "raw text")
+        self.assertEqual(template_used, "raw")
+
+    def test_expand_runs_creates_one_run_per_repeat(self):
+        root = self.make_temp_dir()
+        config = self._write_config(root)
+        task_path = root / "tasks" / "task.md"
+        task_path.parent.mkdir(exist_ok=True)
+        task_path.write_text("repeat me", encoding="utf-8")
+        task_path.with_suffix(".task.json").write_text(json.dumps({"repeat": 2}), encoding="utf-8")
+        task = load_task_spec(task_path, config)
+        runs = expand_runs(task, "prompt", root, "shared", "raw")
+        self.assertEqual([run.run_id for run in runs], ["task-1", "task-2"])
+
+    def test_status_tracker_writes_and_loads_failed_records(self):
+        runs_dir = self.make_temp_dir()
+        run = mock.Mock(task_id="task", run_index=1, attempt_index=1, run_id="task-1", cwd=runs_dir, template_used="raw", isolation_mode="shared")
+        record = create_run_record(run, "failed", 1, "start", "finish", runs_dir / "task-1.log")
+        write_run_record(runs_dir, record)
+        self.assertEqual(load_failed_run_ids(runs_dir), {"task-1"})
+
+    def test_branch_isolation_falls_back_when_not_git_repo(self):
+        root = self.make_temp_dir()
+        config = self._write_config(root)
+        task_path = root / "tasks" / "task.md"
+        task_path.parent.mkdir(exist_ok=True)
+        task_path.write_text("task", encoding="utf-8")
+        task_path.with_suffix(".task.json").write_text(json.dumps({"isolation": "branch"}), encoding="utf-8")
+        task = load_task_spec(task_path, config)
+        run = expand_runs(task, "prompt", root, "branch", "raw")[0]
+        with mock.patch("opencode_runner.workspace_manager.is_git_repo", return_value=False):
+            workspace = resolve_workspace(task, config, run)
+        self.assertEqual(workspace.actual_mode, "shared")
+
+    def test_is_git_repo_detects_repository(self):
+        self.assertTrue(is_git_repo(Path.cwd()))
+
+    def test_validate_command_rejects_missing_executable(self):
+        with self.assertRaises(FileNotFoundError):
+            validate_opencode_command(["definitely-not-a-real-command"])
+
+    def test_run_session_returns_success_record(self):
+        root = self.make_temp_dir()
+        log_path = root / "run.log"
+        completed = run_session(
+            ["py", "-c", "import sys; data=sys.stdin.read(); print(data.upper())"],
+            "hello",
+            root,
+            log_path,
+        )
+        self.assertEqual(completed.status, "succeeded")
+        self.assertEqual(completed.exit_code, 0)
+        self.assertTrue(log_path.exists())
+
+    def test_cli_dry_run_lists_planned_runs(self):
+        root = self.make_temp_dir()
+        self._seed_project(root)
+        with mock.patch("sys.stdout.write") as write_mock:
+            exit_code = run_tasks.main(["--config", str(root / "config.json"), "--dry-run"])
+        self.assertEqual(exit_code, 0)
+        written = "".join(call.args[0] for call in write_mock.call_args_list)
+        self.assertIn("Planned runs", written)
+
+    def test_cli_executes_repeated_task_with_fake_command(self):
+        root = self.make_temp_dir()
+        self._seed_project(root, command="py -c \"import sys; sys.stdin.read(); print('done')\"", repeat=2)
+        exit_code = run_tasks.main(["--config", str(root / "config.json"), "--task", "sample-task"])
+        self.assertEqual(exit_code, 0)
+        records = sorted((root / "runs").glob("*.json"))
+        self.assertEqual(len(records), 2)
+        statuses = [json.loads(path.read_text(encoding="utf-8"))["status"] for path in records]
+        self.assertEqual(statuses, ["succeeded", "succeeded"])
+
+    def _write_config(self, root: Path):
+        (root / "config.json").write_text(
+            json.dumps(
+                {
+                    "opencode_command": "py -c \"import sys; sys.stdin.read(); print('ok')\"",
+                    "default_template": "default_prompt.txt",
+                    "default_isolation": "shared",
+                    "default_cwd": ".",
+                    "default_retry_on_failure": 0,
+                    "tasks_dir": "tasks",
+                    "templates_dir": "templates",
+                    "runs_dir": "runs"
+                }
+            ),
+            encoding="utf-8",
+        )
+        (root / "templates").mkdir(exist_ok=True)
+        (root / "templates" / "default_prompt.txt").write_text("Task:\n{{task_description}}", encoding="utf-8")
+        return load_config(root / "config.json")
+
+    def _seed_project(self, root: Path, command: str | None = None, repeat: int = 1):
+        command_value = command or "py -c \"import sys; sys.stdin.read(); print('ok')\""
+        (root / "tasks").mkdir(exist_ok=True)
+        (root / "templates").mkdir(exist_ok=True)
+        (root / "runs").mkdir(exist_ok=True)
+        (root / "templates" / "default_prompt.txt").write_text("Task:\n{{task_description}}", encoding="utf-8")
+        (root / "tasks" / "sample-task.md").write_text("do something", encoding="utf-8")
+        (root / "tasks" / "sample-task.task.json").write_text(json.dumps({"repeat": repeat}), encoding="utf-8")
+        (root / "config.json").write_text(
+            json.dumps(
+                {
+                    "opencode_command": command_value,
+                    "default_template": "default_prompt.txt",
+                    "default_isolation": "shared",
+                    "default_cwd": ".",
+                    "default_retry_on_failure": 0,
+                    "tasks_dir": "tasks",
+                    "templates_dir": "templates",
+                    "runs_dir": "runs"
+                }
+            ),
+            encoding="utf-8",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
+

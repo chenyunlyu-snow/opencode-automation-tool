@@ -1,0 +1,5 @@
+.tmp-tests/
+.tmp-manual/
+.venv/
+__pycache__/
+*.pyc

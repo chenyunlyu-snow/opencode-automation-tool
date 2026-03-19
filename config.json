@@ -1,0 +1,10 @@
+{
+  "opencode_command": "opencode",
+  "default_template": "default_prompt.txt",
+  "default_isolation": "shared",
+  "default_cwd": ".",
+  "default_retry_on_failure": 0,
+  "tasks_dir": "tasks",
+  "templates_dir": "templates",
+  "runs_dir": "runs"
+}
