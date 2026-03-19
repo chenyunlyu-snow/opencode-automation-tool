@@ -3,9 +3,10 @@ from pathlib import Path
 
 from opencode_runner.config import load_config
 from opencode_runner.prompt_builder import render_prompt
-from opencode_runner.session_runner import run_session, validate_opencode_command
+from opencode_runner.session_runner import build_run_command, run_session, validate_opencode_command
 from opencode_runner.status_tracker import (
     apply_completed_run,
+    create_execution_id,
     create_run_record,
     expand_runs,
     load_failed_run_ids,
@@ -68,12 +69,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     validate_opencode_command(config.opencode_command)
+    execution_id = create_execution_id()
 
     succeeded = 0
     failed = 0
     for run in planned_runs:
+        run.execution_id = execution_id
         print(f"Running {run.run_id}")
-        log_path = write_run_log_path(Path(config.runs_dir), run.run_id)
+        log_path = write_run_log_path(Path(config.runs_dir), execution_id, run.task_id, run.run_id)
         pending_record = create_run_record(
             run=run,
             status="running",
@@ -83,7 +86,14 @@ def main(argv: list[str] | None = None) -> int:
             log_path=log_path,
         )
         write_run_record(Path(config.runs_dir), pending_record)
-        completed = run_session(config.opencode_command, run.prompt_text, run.cwd, log_path)
+        completed = run_session(
+            build_run_command(config.opencode_command, run.prompt_text),
+            run.prompt_text,
+            run.cwd,
+            log_path,
+            stream_console=config.stream_console,
+            stream_file=config.stream_file,
+        )
         final_record = apply_completed_run(pending_record, completed)
         write_run_record(Path(config.runs_dir), final_record)
         if completed.status == "succeeded":

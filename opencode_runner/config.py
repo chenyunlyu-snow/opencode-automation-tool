@@ -41,6 +41,8 @@ def load_config(path: Path) -> GlobalConfig:
         default_isolation=str(raw["default_isolation"]),
         default_cwd=str((base_dir / raw.get("default_cwd", ".")).resolve()),
         default_retry_on_failure=int(raw.get("default_retry_on_failure", 0)),
+        stream_console=bool(raw.get("stream_console", True)),
+        stream_file=bool(raw.get("stream_file", True)),
         tasks_dir=str((base_dir / raw["tasks_dir"]).resolve()),
         templates_dir=str((base_dir / raw["templates_dir"]).resolve()),
         runs_dir=str((base_dir / raw["runs_dir"]).resolve()),

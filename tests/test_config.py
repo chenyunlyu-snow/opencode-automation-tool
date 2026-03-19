@@ -47,6 +47,8 @@ class ConfigTests(TempDirTestCase):
                     "default_isolation": "shared",
                     "default_cwd": ".",
                     "default_retry_on_failure": 0,
+                    "stream_console": True,
+                    "stream_file": True,
                     "tasks_dir": "tasks",
                     "templates_dir": "templates",
                     "runs_dir": "runs"
@@ -57,6 +59,55 @@ class ConfigTests(TempDirTestCase):
         config = load_config(config_path)
         self.assertEqual(config.opencode_command, ["opencode"])
         self.assertTrue(config.tasks_dir.endswith("tasks"))
+
+    def test_load_config_reads_streaming_defaults(self):
+        root = self.make_temp_dir()
+        config_path = root / "config.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "opencode_command": "opencode",
+                    "default_template": "default_prompt.txt",
+                    "default_isolation": "shared",
+                    "default_cwd": ".",
+                    "default_retry_on_failure": 0,
+                    "stream_console": False,
+                    "stream_file": True,
+                    "tasks_dir": "tasks",
+                    "templates_dir": "templates",
+                    "runs_dir": "runs"
+                }
+            ),
+            encoding="utf-8",
+        )
+        config = load_config(config_path)
+        self.assertFalse(config.stream_console)
+        self.assertTrue(config.stream_file)
+
+    def test_load_config_accepts_explicit_command_path(self):
+        root = self.make_temp_dir()
+        config_path = root / "config.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "opencode_command": "C:/tools/opencode.cmd",
+                    "default_template": "default_prompt.txt",
+                    "default_isolation": "shared",
+                    "default_cwd": ".",
+                    "default_retry_on_failure": 0,
+                    "stream_console": True,
+                    "stream_file": False,
+                    "tasks_dir": "tasks",
+                    "templates_dir": "templates",
+                    "runs_dir": "runs"
+                }
+            ),
+            encoding="utf-8",
+        )
+        config = load_config(config_path)
+        self.assertEqual(config.opencode_command, ["C:/tools/opencode.cmd"])
+        self.assertTrue(config.stream_console)
+        self.assertFalse(config.stream_file)
 
 
 if __name__ == "__main__":

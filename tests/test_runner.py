@@ -7,8 +7,15 @@ from uuid import uuid4
 
 from opencode_runner.config import load_config
 from opencode_runner.prompt_builder import render_prompt
-from opencode_runner.session_runner import run_session, validate_opencode_command
-from opencode_runner.status_tracker import create_run_record, expand_runs, load_failed_run_ids, write_run_record
+from opencode_runner.session_runner import build_run_command, run_session, validate_opencode_command
+from opencode_runner.status_tracker import (
+    create_execution_id,
+    create_run_record,
+    expand_runs,
+    load_failed_run_ids,
+    write_run_log_path,
+    write_run_record,
+)
 from opencode_runner.task_loader import discover_task_files, load_enabled_tasks, load_task_spec
 from opencode_runner.workspace_manager import is_git_repo, resolve_workspace
 import run_tasks
@@ -92,10 +99,44 @@ class RunnerTests(unittest.TestCase):
         runs = expand_runs(task, "prompt", root, "shared", "raw")
         self.assertEqual([run.run_id for run in runs], ["task-1", "task-2"])
 
+    def test_execution_id_is_timestamp_like(self):
+        execution_id = create_execution_id()
+        self.assertRegex(execution_id, r"^\d{8}-\d{6}$")
+
+    def test_execution_folder_groups_all_runs_for_one_invocation(self):
+        runs_dir = self.make_temp_dir()
+        execution_id = "20260320-101530"
+        run_one = mock.Mock(task_id="task", run_index=1, attempt_index=1, run_id="task-1", execution_id=execution_id, cwd=runs_dir, template_used="raw", isolation_mode="shared")
+        run_two = mock.Mock(task_id="task", run_index=2, attempt_index=1, run_id="task-2", execution_id=execution_id, cwd=runs_dir, template_used="raw", isolation_mode="shared")
+        record_one = create_run_record(run_one, "failed", 1, "start", "finish", write_run_log_path(runs_dir, execution_id, "task", "task-1"))
+        record_two = create_run_record(run_two, "failed", 1, "start", "finish", write_run_log_path(runs_dir, execution_id, "task", "task-2"))
+        path_one = write_run_record(runs_dir, record_one)
+        path_two = write_run_record(runs_dir, record_two)
+        self.assertEqual(path_one.parents[2].name, execution_id)
+        self.assertEqual(path_two.parents[2].name, execution_id)
+
+    def test_repeated_runs_share_task_folder_but_not_run_folder(self):
+        runs_dir = self.make_temp_dir()
+        path_one = write_run_log_path(runs_dir, "20260320-101530", "task", "task-1")
+        path_two = write_run_log_path(runs_dir, "20260320-101530", "task", "task-2")
+        self.assertEqual(path_one.parents[1].name, "task")
+        self.assertEqual(path_two.parents[1].name, "task")
+        self.assertNotEqual(path_one.parent, path_two.parent)
+
+    def test_run_record_and_log_live_in_run_folder(self):
+        runs_dir = self.make_temp_dir()
+        log_path = write_run_log_path(runs_dir, "20260320-101530", "task", "task-1")
+        run = mock.Mock(task_id="task", run_index=1, attempt_index=1, run_id="task-1", execution_id="20260320-101530", cwd=runs_dir, template_used="raw", isolation_mode="shared")
+        record = create_run_record(run, "failed", 1, "start", "finish", log_path)
+        record_path = write_run_record(runs_dir, record)
+        self.assertEqual(log_path.name, "output.log")
+        self.assertEqual(record_path.name, "record.json")
+        self.assertEqual(log_path.parent, record_path.parent)
+
     def test_status_tracker_writes_and_loads_failed_records(self):
         runs_dir = self.make_temp_dir()
-        run = mock.Mock(task_id="task", run_index=1, attempt_index=1, run_id="task-1", cwd=runs_dir, template_used="raw", isolation_mode="shared")
-        record = create_run_record(run, "failed", 1, "start", "finish", runs_dir / "task-1.log")
+        run = mock.Mock(task_id="task", run_index=1, attempt_index=1, run_id="task-1", execution_id="20260320-101530", cwd=runs_dir, template_used="raw", isolation_mode="shared")
+        record = create_run_record(run, "failed", 1, "start", "finish", write_run_log_path(runs_dir, "20260320-101530", "task", "task-1"))
         write_run_record(runs_dir, record)
         self.assertEqual(load_failed_run_ids(runs_dir), {"task-1"})
 
@@ -125,18 +166,60 @@ class RunnerTests(unittest.TestCase):
         executable.write_text("@echo off\r\necho ok\r\n", encoding="utf-8")
         validate_opencode_command([str(executable)])
 
+    def test_build_run_command_uses_opencode_run_shape(self):
+        command = build_run_command(["opencode"], "hello")
+        self.assertEqual(command, ["opencode", "run", "hello"])
+
     def test_run_session_returns_success_record(self):
         root = self.make_temp_dir()
-        log_path = root / "run.log"
+        run_dir = root / "exec" / "task" / "task-1"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        log_path = run_dir / "output.log"
         completed = run_session(
-            ["py", "-c", "import sys; data=sys.stdin.read(); print(data.upper())"],
+            ["py", "-c", "import sys; print('line1'); print('line2')"],
             "hello",
             root,
             log_path,
+            stream_console=False,
+            stream_file=True,
         )
         self.assertEqual(completed.status, "succeeded")
         self.assertEqual(completed.exit_code, 0)
         self.assertTrue(log_path.exists())
+        self.assertIn("line1", log_path.read_text(encoding="utf-8"))
+
+    def test_run_session_can_stream_to_console(self):
+        root = self.make_temp_dir()
+        run_dir = root / "exec" / "task" / "task-1"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        log_path = run_dir / "output.log"
+        with mock.patch("sys.stdout.write") as write_mock:
+            completed = run_session(
+                ["py", "-c", "print('line1')"],
+                "hello",
+                root,
+                log_path,
+                stream_console=True,
+                stream_file=False,
+            )
+        self.assertEqual(completed.status, "succeeded")
+        written = "".join(call.args[0] for call in write_mock.call_args_list)
+        self.assertIn("line1", written)
+
+    def test_stream_file_can_be_disabled(self):
+        root = self.make_temp_dir()
+        run_dir = root / "exec" / "task" / "task-1"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        log_path = run_dir / "output.log"
+        run_session(
+            ["py", "-c", "print('line1')"],
+            "hello",
+            root,
+            log_path,
+            stream_console=False,
+            stream_file=False,
+        )
+        self.assertFalse(log_path.exists())
 
     def test_cli_dry_run_lists_planned_runs(self):
         root = self.make_temp_dir()
@@ -156,25 +239,28 @@ class RunnerTests(unittest.TestCase):
         written = "".join(call.args[0] for call in write_mock.call_args_list)
         self.assertIn("sample-task-1", written)
 
-    def test_cli_executes_repeated_task_with_fake_command(self):
+    def test_cli_places_multiple_task_runs_in_same_execution_folder(self):
         root = self.make_temp_dir()
-        self._seed_project(root, command="py -c \"import sys; sys.stdin.read(); print('done')\"", repeat=2)
+        self._seed_project(root, command="py -c \"print('done')\"", repeat=2)
         exit_code = run_tasks.main(["--config", str(root / "config.json"), "--task", "sample-task"])
         self.assertEqual(exit_code, 0)
-        records = sorted((root / "runs").glob("*.json"))
-        self.assertEqual(len(records), 2)
-        statuses = [json.loads(path.read_text(encoding="utf-8"))["status"] for path in records]
-        self.assertEqual(statuses, ["succeeded", "succeeded"])
+        execution_dirs = [path for path in (root / "runs").iterdir() if path.is_dir()]
+        self.assertEqual(len(execution_dirs), 1)
+        task_dir = execution_dirs[0] / "sample-task"
+        run_dirs = sorted(path.name for path in task_dir.iterdir() if path.is_dir())
+        self.assertEqual(run_dirs, ["sample-task-1", "sample-task-2"])
 
     def _write_config(self, root: Path):
         (root / "config.json").write_text(
             json.dumps(
                 {
-                    "opencode_command": "py -c \"import sys; sys.stdin.read(); print('ok')\"",
+                    "opencode_command": "py",
                     "default_template": "default_prompt.txt",
                     "default_isolation": "shared",
                     "default_cwd": ".",
                     "default_retry_on_failure": 0,
+                    "stream_console": False,
+                    "stream_file": True,
                     "tasks_dir": "tasks",
                     "templates_dir": "templates",
                     "runs_dir": "runs"
@@ -187,7 +273,7 @@ class RunnerTests(unittest.TestCase):
         return load_config(root / "config.json")
 
     def _seed_project(self, root: Path, command: str | None = None, repeat: int = 1):
-        command_value = command or "py -c \"import sys; sys.stdin.read(); print('ok')\""
+        command_value = command or "py -c \"print('ok')\""
         (root / "tasks").mkdir(exist_ok=True)
         (root / "templates").mkdir(exist_ok=True)
         (root / "runs").mkdir(exist_ok=True)
@@ -202,6 +288,8 @@ class RunnerTests(unittest.TestCase):
                     "default_isolation": "shared",
                     "default_cwd": ".",
                     "default_retry_on_failure": 0,
+                    "stream_console": False,
+                    "stream_file": True,
                     "tasks_dir": "tasks",
                     "templates_dir": "templates",
                     "runs_dir": "runs"

@@ -10,6 +10,8 @@ class GlobalConfig:
     default_isolation: str
     default_cwd: str
     default_retry_on_failure: int
+    stream_console: bool
+    stream_file: bool
     tasks_dir: str
     templates_dir: str
     runs_dir: str
@@ -39,6 +41,8 @@ class PlannedRun:
     cwd: Path
     isolation_mode: str
     template_used: str
+    execution_id: str = ""
+    execution_dir: Path | None = None
 
 
 @dataclass

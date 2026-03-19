@@ -9,6 +9,10 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def create_execution_id() -> str:
+    return datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+
+
 def expand_runs(task: TaskSpec, prompt_text: str, cwd: Path, isolation_mode: str, template_used: str) -> list[PlannedRun]:
     runs: list[PlannedRun] = []
     for index in range(1, task.repeat + 1):
@@ -27,9 +31,22 @@ def expand_runs(task: TaskSpec, prompt_text: str, cwd: Path, isolation_mode: str
     return runs
 
 
-def write_run_log_path(runs_dir: Path, run_id: str) -> Path:
-    runs_dir.mkdir(parents=True, exist_ok=True)
-    return runs_dir / f"{run_id}.log"
+def get_execution_dir(runs_dir: Path, execution_id: str) -> Path:
+    return runs_dir / execution_id
+
+
+def get_task_dir(runs_dir: Path, execution_id: str, task_id: str) -> Path:
+    return get_execution_dir(runs_dir, execution_id) / task_id
+
+
+def get_run_dir(runs_dir: Path, execution_id: str, task_id: str, run_id: str) -> Path:
+    return get_task_dir(runs_dir, execution_id, task_id) / run_id
+
+
+def write_run_log_path(runs_dir: Path, execution_id: str, task_id: str, run_id: str) -> Path:
+    run_dir = get_run_dir(runs_dir, execution_id, task_id, run_id)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    return run_dir / "output.log"
 
 
 def create_run_record(
@@ -41,6 +58,7 @@ def create_run_record(
     log_path: Path,
 ) -> RunRecord:
     return {
+        "execution_id": run.execution_id,
         "task_id": run.task_id,
         "run_index": run.run_index,
         "attempt_index": run.attempt_index,
@@ -57,8 +75,13 @@ def create_run_record(
 
 
 def write_run_record(runs_dir: Path, record: RunRecord) -> Path:
-    runs_dir.mkdir(parents=True, exist_ok=True)
-    record_path = runs_dir / f"{record['run_id']}.json"
+    record_path = get_run_dir(
+        runs_dir,
+        str(record["execution_id"]),
+        str(record["task_id"]),
+        str(record["run_id"]),
+    ) / "record.json"
+    record_path.parent.mkdir(parents=True, exist_ok=True)
     record_path.write_text(json.dumps(record, indent=2), encoding="utf-8")
     return record_path
 
@@ -67,7 +90,7 @@ def load_failed_run_ids(runs_dir: Path) -> set[str]:
     if not runs_dir.exists():
         return set()
     failed: set[str] = set()
-    for path in runs_dir.glob("*.json"):
+    for path in runs_dir.glob("*/*/*/record.json"):
         record = json.loads(path.read_text(encoding="utf-8"))
         if record.get("status") == "failed":
             failed.add(str(record.get("run_id")))

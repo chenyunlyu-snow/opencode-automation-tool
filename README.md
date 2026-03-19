@@ -7,7 +7,8 @@ This project is designed for cases where you want to:
 - store coding tasks as files on disk
 - run them in fresh `opencode` sessions
 - repeat the same task multiple times intentionally
-- keep per-run logs and status records
+- stream output live to the console or log files
+- keep batch, task, and run artifacts grouped together
 - optionally filter work by task or tag
 
 ## What It Does
@@ -33,8 +34,8 @@ At a high level, the flow is:
 4. Render a final prompt from a template or raw task text
 5. Expand one task into one or more planned runs using `repeat`
 6. Validate the configured `opencode_command`
-7. Execute each run as a separate subprocess
-8. Write status JSON and log files into `runs/`
+7. Execute each run as `opencode run "<prompt>"`
+8. Write status JSON and log files into a per-execution folder under `runs/`
 
 Success is currently defined as:
 
@@ -88,6 +89,8 @@ Edit [config.json](F:\Projects\opencodeAutomation\config.json):
   "default_isolation": "shared",
   "default_cwd": ".",
   "default_retry_on_failure": 0,
+  "stream_console": true,
+  "stream_file": true,
   "tasks_dir": "tasks",
   "templates_dir": "templates",
   "runs_dir": "runs"
@@ -97,8 +100,9 @@ Edit [config.json](F:\Projects\opencodeAutomation\config.json):
 Field guide:
 
 - `opencode_command`
-  - type: string or command prefix string
-  - examples: `opencode`, `opencode-cli`, `py -c "import sys; sys.stdin.read(); print('ok')"`
+  - type: string or list of strings
+  - supported values: a real executable name, wrapper name, or explicit executable path
+  - examples: `opencode`, `opencode-cli`, `C:/Users/steve/AppData/Roaming/npm/opencode.cmd`, `py -c "print('ok')"`
 - `default_template`
   - type: string
   - supported values: a filename from `templates/`
@@ -113,6 +117,14 @@ Field guide:
 - `default_retry_on_failure`
   - type: integer
   - supported values: `0` or higher
+- `stream_console`
+  - type: boolean
+  - supported values: `true`, `false`
+  - behavior: live-print command output to the terminal while a run is active
+- `stream_file`
+  - type: boolean
+  - supported values: `true`, `false`
+  - behavior: append command output to `output.log` while a run is active
 - `tasks_dir`
   - type: string path
   - typical value: `tasks`
@@ -127,17 +139,20 @@ You can change `opencode_command` to match what exists on your machine, for exam
 
 - `opencode`
 - `opencode-cli`
-- `py -c "import sys; sys.stdin.read(); print('ok')"` for a local fake-command test
+- `C:/Users/steve/AppData/Roaming/npm/opencode.cmd`
+- `py -c "print('ok')"` for a local fake-command test
 
-Example local development config when `opencode` is not installed:
+Example local development config when you want to verify the runner without a real `opencode` call:
 
 ```json
 {
-  "opencode_command": "py -c \"import sys; sys.stdin.read(); print('ok')\"",
+  "opencode_command": "py -c \"print('ok')\"",
   "default_template": "default_prompt.txt",
   "default_isolation": "shared",
   "default_cwd": ".",
   "default_retry_on_failure": 0,
+  "stream_console": false,
+  "stream_file": true,
   "tasks_dir": "tasks",
   "templates_dir": "templates",
   "runs_dir": "runs"
@@ -150,6 +165,7 @@ Recommended configuration rules:
 - start with `default_isolation = "shared"` unless you are actively developing git-aware isolation behavior
 - keep `default_template = "default_prompt.txt"` unless you add more templates
 - leave `default_retry_on_failure = 0` until you explicitly want retries
+- leave `stream_console = true` and `stream_file = true` while debugging runner behavior
 - when getting started, change only `opencode_command` first
 
 ### 2. Add a task
@@ -348,18 +364,32 @@ the runner uses the task Markdown content directly without wrapping it in a temp
 
 ## Outputs
 
-Each run writes two files into `runs/`:
+Each script execution creates one execution folder under `runs/`, then groups artifacts by task and run.
 
-- `<run-id>.json`
-- `<run-id>.log`
+Layout:
 
-Example run IDs:
+```text
+runs/
+  20260320-101530/
+    fix-login/
+      fix-login-1/
+        record.json
+        output.log
+      fix-login-2/
+        record.json
+        output.log
+```
 
-- `fix-login-1`
-- `fix-login-2`
+Notes:
+
+- one script invocation creates one execution folder
+- repeated runs for the same task stay under the same task folder
+- `record.json` stores machine-readable metadata for that run
+- `output.log` stores live-streamed or final command output for that run
 
 The JSON record includes fields such as:
 
+- `execution_id`
 - `task_id`
 - `run_index`
 - `attempt_index`
@@ -387,13 +417,14 @@ py -m unittest discover -s tests -v
 - Execution is sequential
 - Branch and worktree isolation currently fall back when the target directory is not usable as a git repo
 - The repo currently uses standard-library `unittest` instead of `pytest`
+- The runner currently mirrors combined process output rather than separating stdout and stderr in the log
 
 ## Troubleshooting
 
 If the runner says the configured command is not found:
 
 - check that `opencode_command` matches an installed executable
-- try `opencode-cli` if your machine uses that name instead of `opencode`
+- try the real wrapper name or full path, such as `opencode-cli` or `C:/Users/steve/AppData/Roaming/npm/opencode.cmd`
 - use a fake command first to verify the runner itself is working
 
 If you want to test the runner without a real `opencode` install:
@@ -402,7 +433,7 @@ If you want to test the runner without a real `opencode` install:
 
 ```json
 {
-  "opencode_command": "py -c \"import sys; sys.stdin.read(); print('ok')\""
+  "opencode_command": "py -c \"print('ok')\""
 }
 ```
 
@@ -412,5 +443,7 @@ and keep the rest of the config the same.
 
 For deeper design context, see:
 
-- [Spec](F:\Projects\opencodeAutomation\docs\superpowers\specs\2026-03-19-opencode-task-runner-design.md)
-- [Implementation Plan](F:\Projects\opencodeAutomation\docs\superpowers\plans\2026-03-19-opencode-task-runner.md)
+- `docs/superpowers/specs/2026-03-19-opencode-task-runner-design.md`
+- `docs/superpowers/plans/2026-03-19-opencode-task-runner.md`
+- `docs/superpowers/specs/2026-03-20-opencode-runner-redesign-design.md`
+- `docs/superpowers/plans/2026-03-20-opencode-runner-redesign.md`
