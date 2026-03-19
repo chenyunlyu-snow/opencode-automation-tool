@@ -39,7 +39,6 @@ def _filter_tasks(tasks, task_id=None, tag=None):
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     config = load_config(Path(args.config).resolve())
-    validate_opencode_command(config.opencode_command)
     tasks = _filter_tasks(load_enabled_tasks(config), args.task, args.tag)
     failed_run_ids = load_failed_run_ids(Path(config.runs_dir)) if args.resume_failed else None
 
@@ -67,6 +66,8 @@ def main(argv: list[str] | None = None) -> int:
         for run in planned_runs:
             print(f"- {run.run_id} ({run.isolation_mode})")
         return 0
+
+    validate_opencode_command(config.opencode_command)
 
     succeeded = 0
     failed = 0

@@ -119,6 +119,12 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             validate_opencode_command(["definitely-not-a-real-command"])
 
+    def test_validate_command_accepts_existing_explicit_path(self):
+        root = self.make_temp_dir()
+        executable = root / "fake.cmd"
+        executable.write_text("@echo off\r\necho ok\r\n", encoding="utf-8")
+        validate_opencode_command([str(executable)])
+
     def test_run_session_returns_success_record(self):
         root = self.make_temp_dir()
         log_path = root / "run.log"
@@ -140,6 +146,15 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         written = "".join(call.args[0] for call in write_mock.call_args_list)
         self.assertIn("Planned runs", written)
+
+    def test_cli_dry_run_does_not_require_installed_command(self):
+        root = self.make_temp_dir()
+        self._seed_project(root, command="definitely-not-a-real-command")
+        with mock.patch("sys.stdout.write") as write_mock:
+            exit_code = run_tasks.main(["--config", str(root / "config.json"), "--dry-run"])
+        self.assertEqual(exit_code, 0)
+        written = "".join(call.args[0] for call in write_mock.call_args_list)
+        self.assertIn("sample-task-1", written)
 
     def test_cli_executes_repeated_task_with_fake_command(self):
         root = self.make_temp_dir()
@@ -198,4 +213,3 @@ class RunnerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
