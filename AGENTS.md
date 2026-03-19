@@ -54,6 +54,34 @@ Examples:
 - `"opencode-cli"`
 - `"py -c \"import sys; sys.stdin.read(); print('ok')\""` for local fake-command verification
 
+Field guide:
+
+- `opencode_command`
+  - type: string or command prefix string
+  - examples: `opencode`, `opencode-cli`, `py -c "import sys; sys.stdin.read(); print('ok')"`
+- `default_template`
+  - type: string
+  - supported values: a filename from `templates/`
+  - current default: `default_prompt.txt`
+- `default_isolation`
+  - type: string
+  - supported values: `shared`, `branch`, `worktree`
+- `default_cwd`
+  - type: string path
+  - supported values: `.`, a relative path, or an absolute path
+- `default_retry_on_failure`
+  - type: integer
+  - supported values: `0` or higher
+- `tasks_dir`
+  - type: string path
+  - typical value: `tasks`
+- `templates_dir`
+  - type: string path
+  - typical value: `templates`
+- `runs_dir`
+  - type: string path
+  - typical value: `runs`
+
 Important:
 
 - The current default config points to `opencode`
@@ -73,12 +101,19 @@ Optional sidecar metadata goes next to the task:
 Supported metadata fields:
 
 - `template`
+  - supported values: template filename from `templates/` or `raw`
 - `cwd`
+  - supported values: relative or absolute path string
 - `isolation`
+  - supported values: `shared`, `branch`, `worktree`
 - `repeat`
+  - supported values: integer `1` or higher
 - `retry_on_failure`
+  - supported values: integer `0` or higher
 - `enabled`
+  - supported values: `true`, `false`
 - `tags`
+  - supported values: array of strings
 
 Example sidecar:
 

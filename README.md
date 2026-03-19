@@ -96,14 +96,32 @@ Edit [config.json](F:\Projects\opencodeAutomation\config.json):
 
 Field guide:
 
-- `opencode_command`: the executable or command prefix the runner launches
-- `default_template`: the template file from `templates/` used when a task does not override it
-- `default_isolation`: the default workspace mode, usually `shared`
-- `default_cwd`: the default working directory for task runs
-- `default_retry_on_failure`: how many retry attempts to allow after a failed run
-- `tasks_dir`: where task Markdown files and sidecar JSON files live
-- `templates_dir`: where prompt templates live
-- `runs_dir`: where logs and JSON status records are written
+- `opencode_command`
+  - type: string or command prefix string
+  - examples: `opencode`, `opencode-cli`, `py -c "import sys; sys.stdin.read(); print('ok')"`
+- `default_template`
+  - type: string
+  - supported values: a filename from `templates/`
+  - current value: `default_prompt.txt`
+- `default_isolation`
+  - type: string
+  - supported values: `shared`, `branch`, `worktree`
+  - recommended starting value: `shared`
+- `default_cwd`
+  - type: string path
+  - supported values: `.`, a relative path, or an absolute path
+- `default_retry_on_failure`
+  - type: integer
+  - supported values: `0` or higher
+- `tasks_dir`
+  - type: string path
+  - typical value: `tasks`
+- `templates_dir`
+  - type: string path
+  - typical value: `templates`
+- `runs_dir`
+  - type: string path
+  - typical value: `runs`
 
 You can change `opencode_command` to match what exists on your machine, for example:
 
@@ -162,12 +180,19 @@ Create `tasks/fix-login.task.json`:
 Supported metadata fields:
 
 - `template`
+  - supported values: template filename from `templates/` or `raw`
 - `cwd`
+  - supported values: relative or absolute path string
 - `isolation`
+  - supported values: `shared`, `branch`, `worktree`
 - `repeat`
+  - supported values: integer `1` or higher
 - `retry_on_failure`
+  - supported values: integer `0` or higher
 - `enabled`
+  - supported values: `true`, `false`
 - `tags`
+  - supported values: array of strings
 
 ### 4. Run a dry run
 
