@@ -7,8 +7,12 @@ from pathlib import Path
 from opencode_runner.models import CompletedRun
 
 
+def normalize_prompt_for_cli(prompt_text: str) -> str:
+    return " ".join(prompt_text.split())
+
+
 def build_run_command(command: list[str], prompt_text: str) -> list[str]:
-    return [*command, "run", prompt_text]
+    return [*command, "run", normalize_prompt_for_cli(prompt_text)]
 
 
 def validate_opencode_command(command: list[str]) -> None:
@@ -42,11 +46,11 @@ def run_session(
             cwd=cwd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
+            bufsize=0,
         ) as process:
             assert process.stdout is not None
-            for line in process.stdout:
+            for chunk in iter(process.stdout.readline, b""):
+                line = chunk.decode("utf-8", errors="replace")
                 stdout_chunks.append(line)
                 if stream_console:
                     sys.stdout.write(line)

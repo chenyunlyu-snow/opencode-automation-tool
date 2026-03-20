@@ -170,6 +170,10 @@ class RunnerTests(unittest.TestCase):
         command = build_run_command(["opencode"], "hello")
         self.assertEqual(command, ["opencode", "run", "hello"])
 
+    def test_build_run_command_flattens_multiline_prompt_for_cli(self):
+        command = build_run_command(["opencode"], "line1\n\nline2")
+        self.assertEqual(command, ["opencode", "run", "line1 line2"])
+
     def test_run_session_returns_success_record(self):
         root = self.make_temp_dir()
         run_dir = root / "exec" / "task" / "task-1"
@@ -187,6 +191,23 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(completed.exit_code, 0)
         self.assertTrue(log_path.exists())
         self.assertIn("line1", log_path.read_text(encoding="utf-8"))
+
+    def test_run_session_tolerates_non_cp936_process_output(self):
+        root = self.make_temp_dir()
+        run_dir = root / "exec" / "task" / "task-1"
+        run_dir.mkdir(parents=True, exist_ok=True)
+        log_path = run_dir / "output.log"
+        completed = run_session(
+            ["py", "-c", "import sys; sys.stdout.buffer.write(bytes([0x61, 0xa4, 0x62]))"],
+            "hello",
+            root,
+            log_path,
+            stream_console=False,
+            stream_file=True,
+        )
+        self.assertEqual(completed.status, "succeeded")
+        self.assertIn("a", completed.stdout)
+        self.assertIn("b", completed.stdout)
 
     def test_run_session_can_stream_to_console(self):
         root = self.make_temp_dir()
