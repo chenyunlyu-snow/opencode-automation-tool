@@ -386,6 +386,7 @@ Notes:
 - repeated runs for the same task stay under the same task folder
 - `record.json` stores machine-readable metadata for that run
 - `output.log` stores live-streamed or final command output for that run
+- when `isolation` is `worktree`, the actual code workspace is created under the target repo at `.opencode-worktrees/<execution-id>/<task-id>/<run-id>/`
 
 The JSON record includes fields such as:
 
@@ -415,7 +416,7 @@ py -m unittest discover -s tests -v
 - Real `opencode` behavior depends on the exact CLI contract available on your machine
 - Success is based only on process exit code, not lint/test verification
 - Execution is sequential
-- Branch and worktree isolation currently fall back when the target directory is not usable as a git repo
+- `worktree` isolation creates per-run git worktrees under the target repo; `branch` mode is still only a requested mode label
 - The repo currently uses standard-library `unittest` instead of `pytest`
 - The runner currently mirrors combined process output rather than separating stdout and stderr in the log
 

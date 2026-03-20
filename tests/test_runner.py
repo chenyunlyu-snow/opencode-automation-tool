@@ -17,7 +17,7 @@ from opencode_runner.status_tracker import (
     write_run_record,
 )
 from opencode_runner.task_loader import discover_task_files, load_enabled_tasks, load_task_spec
-from opencode_runner.workspace_manager import is_git_repo, resolve_workspace
+from opencode_runner.workspace_manager import get_worktree_path, is_git_repo, resolve_workspace
 import run_tasks
 
 
@@ -152,6 +152,49 @@ class RunnerTests(unittest.TestCase):
         with mock.patch("opencode_runner.workspace_manager.is_git_repo", return_value=False):
             workspace = resolve_workspace(task, config, run)
         self.assertEqual(workspace.actual_mode, "shared")
+
+    def test_worktree_isolation_creates_per_run_workspace_under_target_repo(self):
+        root = self.make_temp_dir()
+        config = self._write_config(root)
+        task_path = root / "tasks" / "task.md"
+        task_path.parent.mkdir(exist_ok=True)
+        task_path.write_text("task", encoding="utf-8")
+        task_path.with_suffix(".task.json").write_text(json.dumps({"isolation": "worktree"}), encoding="utf-8")
+        task = load_task_spec(task_path, config)
+        run = expand_runs(task, "prompt", root, "worktree", "raw")[0]
+        run.execution_id = "20260320-101530"
+        expected_path = get_worktree_path(root, run)
+        with (
+            mock.patch("opencode_runner.workspace_manager.is_git_repo", return_value=True),
+            mock.patch("opencode_runner.workspace_manager.subprocess.run") as run_mock,
+        ):
+            run_mock.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+            workspace = resolve_workspace(task, config, run)
+        self.assertEqual(workspace.actual_mode, "worktree")
+        self.assertEqual(workspace.cwd, expected_path)
+        git_args = run_mock.call_args.args[0]
+        self.assertEqual(git_args[:4], ["git", "worktree", "add", "-b"])
+        self.assertEqual(git_args[5], str(expected_path))
+
+    def test_worktree_isolation_is_not_created_during_dry_run(self):
+        root = self.make_temp_dir()
+        config = self._write_config(root)
+        task_path = root / "tasks" / "task.md"
+        task_path.parent.mkdir(exist_ok=True)
+        task_path.write_text("task", encoding="utf-8")
+        task_path.with_suffix(".task.json").write_text(json.dumps({"isolation": "worktree"}), encoding="utf-8")
+        task = load_task_spec(task_path, config)
+        run = expand_runs(task, "prompt", root, "worktree", "raw")[0]
+        run.execution_id = "20260320-101530"
+        expected_path = get_worktree_path(root, run)
+        with (
+            mock.patch("opencode_runner.workspace_manager.is_git_repo", return_value=True),
+            mock.patch("opencode_runner.workspace_manager.subprocess.run") as run_mock,
+        ):
+            workspace = resolve_workspace(task, config, run, prepare=False)
+        self.assertEqual(workspace.actual_mode, "worktree")
+        self.assertEqual(workspace.cwd, expected_path)
+        run_mock.assert_not_called()
 
     def test_is_git_repo_detects_repository(self):
         self.assertTrue(is_git_repo(Path.cwd()))

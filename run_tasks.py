@@ -42,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     config = load_config(Path(args.config).resolve())
     tasks = _filter_tasks(load_enabled_tasks(config), args.task, args.tag)
     failed_run_ids = load_failed_run_ids(Path(config.runs_dir)) if args.resume_failed else None
+    execution_id = create_execution_id()
 
     planned_runs = []
     for task in tasks:
@@ -54,7 +55,8 @@ def main(argv: list[str] | None = None) -> int:
             template_used,
         )
         for run in seed_runs:
-            workspace = resolve_workspace(task, config, run)
+            run.execution_id = execution_id
+            workspace = resolve_workspace(task, config, run, prepare=not args.dry_run)
             run.cwd = workspace.cwd
             run.isolation_mode = workspace.actual_mode
             planned_runs.append(run)
@@ -69,12 +71,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     validate_opencode_command(config.opencode_command)
-    execution_id = create_execution_id()
 
     succeeded = 0
     failed = 0
     for run in planned_runs:
-        run.execution_id = execution_id
         print(f"Running {run.run_id}")
         log_path = write_run_log_path(Path(config.runs_dir), execution_id, run.task_id, run.run_id)
         pending_record = create_run_record(

@@ -196,6 +196,7 @@ Rules:
 - repeated runs for a task become sibling run folders under the same task folder
 - `record.json` stores machine-readable run metadata
 - `output.log` stores live-streamed or final command output
+- when `isolation` is `worktree`, the actual code workspace lives under the target repo at `.opencode-worktrees/<execution-id>/<task-id>/<run-id>/`
 
 ## Verification
 
